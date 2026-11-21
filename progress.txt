@@ -1,0 +1,10 @@
+Parth Agent implementation progress
+
+1. Created standalone Python package structure and empty-secret environment template.
+2. Added provider-neutral LLM types, OpenRouter adapter, role routing, and provider stubs.
+3. Added generic UI tool schemas, browser request executor, tenant-scoped session and playbook stores.
+4. Added safety guards, agent loop, identity verification, WebSocket protocol, and audit storage.
+5. Added demo tenant/app configuration and documentation.
+6. Added focused pytest coverage for agent flow, safety, provider independence, and tenant isolation.
+7. Created the Python 3.13 project-local .venv and installed project/dev dependencies.
+8. Validation: pytest passed (9 tests) and compileall passed. Uvicorn started and GET /health returned {"status":"ok"}.

@@ -1,0 +1,32 @@
+# WebSocket protocol
+
+Connect to `/ws`, then send a `hello` before any other message:
+
+```json
+{"type":"hello","tenant_id":"demo","user":{"name":"A User","role":"employee"},"app_id":"demo-hrms","locale":"en"}
+```
+
+An optional signed HS256 JWT may be supplied in `token`. Its `tenant_id` claim selects the tenant; `sub`, `name`, and `role` identify the user. Tokens require `IDENTITY_JWT_SECRET`. Without a token, the configured tenant and supplied user are accepted as unverified unless `REQUIRE_VERIFIED_IDENTITY=true`.
+
+## Client messages
+
+- `hello`: `tenant_id`, `user`, `app_id`, `locale`; optional `token`.
+- `user_message`: `session_id`, `text`, optional `context` containing current `url` and `title`.
+- `tool_result`: `call_id`, `result`, optional `is_error`. Return results for browser-executed tools.
+- `confirm`: `action_id`, `approved`. Respond to a consequential action confirmation.
+- `resume`: `session_id`, `interrupted`. If interrupted is true, the agent asks whether the user completed the pending action manually and does not replay it.
+- `cancel`: cancels the active task.
+
+## Server messages
+
+- `assistant_text`: `text`, `final`.
+- `step_log`: `text`.
+- `tool_request`: `call_id`, `name`, `args`. The browser executes the generic UI tool and returns `tool_result`. Browser results should avoid returning full page content when a compact result is sufficient.
+- `confirm_request`: `action_id`, `summary`.
+- `state`: `thinking`, `acting`, or `idle`.
+- `notice`: `text`.
+- `error`: `code`, `message`.
+
+The browser should implement `read_page` as a compact snapshot with `url`, `title`, and interactive `elements` (or `interactive_elements`). Each element has a temporary `ref`, `role`, `label`, `value`, and `state`; `type` and `aria_label` may also be provided to enforce safety. Supported tool names are `read_page`, `click`, `type`, `select`, `press_key`, `scroll`, `navigate`, `wait_for`, `ask_user`, and the not-yet-implemented `run_playbook`.
+
+Browser tool requests time out after eight seconds. After an action the agent requests a fresh `read_page` snapshot before continuing. A single `cancel` cancels the active task.

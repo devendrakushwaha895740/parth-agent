@@ -1,0 +1,14 @@
+tenants:
+  demo:
+    models:
+      agent: {provider: openrouter, model: ""}
+      teach: {provider: openrouter, model: ""}
+      cheap: {provider: openrouter, model: ""}
+    voice:
+      mode: browser
+      stt: null
+      tts: null
+      languages: [en, hi, ar]
+    apps:
+      demo-hrms:
+        manifest: apps/demo-hrms/manifest.yaml

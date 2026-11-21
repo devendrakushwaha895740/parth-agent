@@ -1,0 +1,12 @@
+app_id: demo-hrms
+name: Demo HRMS
+allowed_domains:
+  - hrms.example.com
+sensitive_action_keywords:
+  - submit application
+  - approve leave
+  - delete employee
+  - जमा करें
+  - अनुमोदित
+  - إرسال الطلب
+  - اعتماد الإجازة
