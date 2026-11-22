@@ -21,6 +21,12 @@ class TenantConfig(BaseModel):
     models: dict[str, ModelConfig]
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     apps: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    teach_portal_roles: list[str] = Field(default_factory=lambda: ["trainer", "tenant_admin"])
+    teach_job_profiles: list[str] = Field(default_factory=list)
+    tenant_approver_roles: list[str] = Field(default_factory=lambda: ["tenant_admin"])
+    job_profile_approver_roles: list[str] = Field(default_factory=lambda: ["tenant_admin"])
+    job_profile_approver_profiles: list[str] = Field(default_factory=list)
+    allow_resume_text_to_llm: bool = False
 
 
 class TenantConfigLoader:

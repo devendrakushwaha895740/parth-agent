@@ -1,0 +1,97 @@
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from parth.config import get_settings
+from parth.llm.base import LlmProvider, LlmResponse
+from parth.llm.router import RoleBasedRouter
+from parth.main import _tenant_openrouter_key, app, tenant_loader
+from parth.tenants.config import ModelConfig, TenantConfig
+
+
+class ImmediateProvider(LlmProvider):
+    async def complete(self, messages, tools):
+        return LlmResponse(content="Processed.")
+
+
+def test_demo_resume_passes_guard_and_another_tenant_is_blocked(monkeypatch):
+    monkeypatch.setattr("parth.main.settings.llm_api_key", "test-platform-key")
+    monkeypatch.setattr("parth.main.settings.tenant_openrouter_api_keys_json", "")
+    monkeypatch.setitem(
+        tenant_loader._tenants,
+        "tenant-b",
+        TenantConfig(models={"agent": ModelConfig(provider="openrouter", model="test-model")}),
+    )
+    monkeypatch.setattr(
+        "parth.main._make_router",
+        lambda tenant, api_key_override=None, tenant_id=None: RoleBasedRouter(
+            {"agent": ImmediateProvider()},
+            {"agent": "test-model"},
+        ),
+    )
+
+    assert tenant_loader.get("demo").allow_resume_text_to_llm
+    assert _tenant_openrouter_key("demo") == "test-platform-key"
+
+    responses = {}
+    origin = get_settings().allowed_origin_list[0]
+    for tenant_id in ("demo", "tenant-b"):
+        with TestClient(app).websocket_connect("/ws", headers={"origin": origin}) as websocket:
+            websocket.send_json({
+                "type": "hello",
+                "tenant_id": tenant_id,
+                "user": {"name": "Widget test", "role": "tester"},
+                "app_id": "demo-hrms",
+            })
+            assert websocket.receive_json()["type"] == "hello_ack"
+            websocket.send_json({
+                "type": "user_message",
+                "session_id": f"resume-{tenant_id}",
+                "text": "Review this candidate",
+                "context": {"resume_text": "Candidate experience and education details from their resume."},
+            })
+            while True:
+                event = websocket.receive_json()
+                if event["type"] == "assistant_text":
+                    responses[tenant_id] = event["text"]
+                    break
+
+    assert responses["demo"] == "Processed."
+    assert "not enabled sending resume data" in responses["tenant-b"]
+
+
+def test_widget_static_entry_is_served():
+    response = TestClient(app).get("/widget/parth.js")
+    assert response.status_code == 200
+    assert "import(\"./app.js\")" in response.text
+
+
+def test_widget_self_check_page_is_served():
+    response = TestClient(app).get("/widget/test/index.html")
+    assert response.status_code == 200
+    assert "Parth generic UI test portal" in response.text
+
+
+def test_hello_ack_includes_the_allowed_portal_origins():
+    origin = get_settings().allowed_origin_list[0]
+    with TestClient(app).websocket_connect("/ws", headers={"origin": origin}) as websocket:
+        websocket.send_json({
+            "type": "hello",
+            "tenant_id": "demo",
+            "user": {"name": "Widget test", "role": "tester"},
+            "app_id": "demo-hrms",
+            "locale": "en"
+        })
+        response = websocket.receive_json()
+    assert response["type"] == "hello_ack"
+    assert origin in response["allowed_origins"]
+
+
+def test_websocket_rejects_an_unlisted_origin():
+    origin = f"http://untrusted-{uuid.uuid4().hex}.invalid"
+    with pytest.raises(WebSocketDisconnect) as error:
+        with TestClient(app).websocket_connect("/ws", headers={"origin": origin}) as websocket:
+            websocket.receive_json()
+    assert error.value.code == 1008

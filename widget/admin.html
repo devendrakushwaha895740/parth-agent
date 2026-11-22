@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Parth Training Admin</title>
+  <style>
+    body { font: 16px/1.45 system-ui, sans-serif; margin: 2rem auto; max-width: 1000px; padding: 0 1rem; color: #172033; }
+    h1, h2 { line-height: 1.2; }
+    fieldset, section { border: 1px solid #ccd3df; border-radius: 8px; margin: 1rem 0; padding: 1rem; }
+    label { display: block; font-weight: 600; margin: .65rem 0 .2rem; }
+    input, select, textarea, button { box-sizing: border-box; font: inherit; max-width: 100%; padding: .45rem; }
+    input, select, textarea { width: 100%; }
+    textarea { min-height: 6rem; }
+    button { cursor: pointer; margin: .5rem .35rem .2rem 0; }
+    .row { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+    .item { border-top: 1px solid #dce1e9; padding: .8rem 0; }
+    .muted { color: #536078; }
+    #message { padding: .7rem; border-radius: 6px; background: #eef3fb; white-space: pre-wrap; }
+    #message[hidden] { display: none; }
+    .inline { display: inline-flex; gap: .5rem; align-items: center; margin-right: .8rem; }
+    .inline input { width: auto; }
+  </style>
+</head>
+<body>
+  <h1>Parth Training Admin</h1>
+  <p class="muted">Verified tenant identity is required. Keep this page private and do not share the bearer token.</p>
+  <form id="login">
+    <label for="token">Signed identity token</label>
+    <input id="token" type="password" autocomplete="off" required>
+    <button>Connect</button>
+    <button id="forget" type="button">Forget token</button>
+  </form>
+  <p id="message" role="status" hidden></p>
+
+  <section>
+    <h2>Job profiles</h2>
+    <form id="profile-form" class="row">
+      <div><label for="profile-id">Profile ID</label><input id="profile-id" required placeholder="resume-screener"></div>
+      <div><label for="profile-name">Name</label><input id="profile-name" required placeholder="Resume Screener"></div>
+      <div><label for="profile-description">Description</label><input id="profile-description"></div>
+      <button>Save profile</button>
+    </form>
+    <div id="profiles"></div>
+  </section>
+
+  <section>
+    <h2>Assign users to job profiles</h2>
+    <div class="row">
+      <div><label for="user-select">User</label><select id="user-select"></select></div>
+      <div id="user-profiles"></div>
+    </div>
+    <button id="save-user" type="button">Save user access</button>
+  </section>
+
+  <section>
+    <h2>Teach a workflow, rule, or knowledge item</h2>
+    <p class="muted">Use dummy examples only. Emails, phone numbers, and long numeric identifiers are masked automatically.</p>
+    <form id="training-form">
+      <div class="row">
+        <div><label for="kind">Type</label><select id="kind"><option>playbook</option><option>rule</option><option>knowledge</option><option>demo_script</option></select></div>
+        <div><label for="name">Name</label><input id="name" required></div>
+        <div><label for="scope">Scope</label><select id="scope"><option value="job_profile">Job profile</option><option value="tenant">Whole company</option><option value="user">Personal</option></select></div>
+        <div><label for="scope-id">Job profile ID (leave blank for personal/company scope)</label><select id="scope-id"></select></div>
+      </div>
+      <p id="scope-question" class="muted">Ye sirf selected job profile ke liye rahega ya poori company ke liye?</p>
+      <label for="description">Description</label><input id="description">
+      <label for="payload">Steps/content (JSON)</label><textarea id="payload">{}</textarea>
+      <label class="inline"><input id="dummy-data-confirmed" type="checkbox" required> I used dummy examples and removed personal data</label>
+      <div class="row">
+        <div><label for="rule-key">Rule key (optional)</label><input id="rule-key"></div>
+        <div><label for="rule-effect">Hard-rule effect</label><select id="rule-effect"><option value="allow">allow</option><option value="require_confirmation">require confirmation</option><option value="deny">deny</option></select></div>
+      </div>
+      <label class="inline"><input id="hard-rule" type="checkbox">Hard rule</label>
+      <button>Save draft</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Review and version history</h2>
+    <div class="row">
+      <div><label for="filter-profile">Job profile</label><select id="filter-profile"><option value="">All</option></select></div>
+      <div><label for="filter-owner">Taught by (user ID)</label><input id="filter-owner"></div>
+      <div><label for="filter-status">Status</label><select id="filter-status"><option value="">All</option><option>draft</option><option>approved</option><option>rejected</option><option>archived</option></select></div>
+      <div><label for="filter-version">Version</label><input id="filter-version" type="number" min="1"></div>
+    </div>
+    <button id="refresh-items" type="button">Refresh items</button>
+    <div id="items"></div>
+  </section>
+
+  <section>
+    <h2>Access requests</h2>
+    <button id="refresh-requests" type="button">Refresh requests</button>
+    <div id="requests"></div>
+  </section>
+  <script type="module" src="./admin.js"></script>
+</body>
+</html>

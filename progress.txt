@@ -8,3 +8,5 @@ Parth Agent implementation progress
 6. Added focused pytest coverage for agent flow, safety, provider independence, and tenant isolation.
 7. Created the Python 3.13 project-local .venv and installed project/dev dependencies.
 8. Validation: pytest passed (9 tests) and compileall passed. Uvicorn started and GET /health returned {"status":"ok"}.
+9. Phase 2A: served the reusable Shadow DOM widget at /widget, added allowed-origin CORS/WebSocket checks, and implemented snapshots, generic UI actions, voice controls, reconnection, and the demo self-check.
+10. Phase 2A validation: pytest passed (13 tests), every widget JS file passed node --check, and the browser demo self-check passed with the widget connected.

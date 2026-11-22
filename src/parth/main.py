@@ -1,11 +1,15 @@
 import asyncio
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any
 
+from dotenv import dotenv_values
 import yaml
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from parth.agent.audit import SQLiteAuditStore
 from parth.agent.loop import AgentLoop
@@ -31,6 +35,11 @@ from parth.protocol import (
 from parth.tenants.config import TenantConfig, TenantConfigLoader
 from parth.tools.executor import BrowserToolExecutor
 from parth.llm.base import ToolResult
+from parth.training.api import create_training_router
+from parth.training.models import JobProfile, TenantUser
+from parth.training.privacy import contains_resume_data
+from parth.training.service import TrainingService
+from parth.training.store import SQLiteTrainingStore
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 settings = get_settings()
@@ -40,7 +49,16 @@ session_store = InMemoryTTLSessionStore()
 idempotency_guard = IdempotencyGuard()
 playbook_store = SQLitePlaybookStore(settings.database_path)
 audit_store = SQLiteAuditStore(settings.database_path)
+training_store = SQLiteTrainingStore(settings.database_path)
 app = FastAPI(title="Parth Agent", version="0.1.0")
+app.include_router(create_training_router(training_store, tenant_loader, settings.identity_jwt_secret))
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.allowed_origin_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 def _read_manifest(tenant: TenantConfig, app_id: str) -> dict[str, Any]:
@@ -57,26 +75,80 @@ def _read_manifest(tenant: TenantConfig, app_id: str) -> dict[str, Any]:
     return data
 
 
-def _make_router(tenant: TenantConfig):
+def _llm_timeout() -> float:
+    try:
+        timeout = float(settings.llm_timeout.strip()) if settings.llm_timeout.strip() else settings.request_timeout_seconds
+    except ValueError as exc:
+        raise ValueError("LLM_TIMEOUT must be a positive number.") from exc
+    if timeout <= 0:
+        raise ValueError("LLM_TIMEOUT must be a positive number.")
+    return timeout
+
+
+def _llm_max_tokens() -> int | None:
+    if not settings.llm_max_tokens.strip():
+        return None
+    try:
+        max_tokens = int(settings.llm_max_tokens)
+    except ValueError as exc:
+        raise ValueError("LLM_MAX_TOKENS must be a positive integer.") from exc
+    if max_tokens <= 0:
+        raise ValueError("LLM_MAX_TOKENS must be a positive integer.")
+    return max_tokens
+
+
+def _llm_fallbacks(base_url: str, api_key: str, allow_global_fallbacks: bool) -> list[tuple[str, str, str]]:
+    fallbacks = []
+    if allow_global_fallbacks and settings.llm_fallbacks.strip():
+        dotenv = dotenv_values(".env")
+        for entry in settings.llm_fallbacks.split(","):
+            parts = [part.strip() for part in entry.split("|")]
+            if len(parts) != 3 or not all(parts):
+                raise ValueError("LLM_FALLBACKS entries must use base_url|model|ENV_NAME_OF_KEY.")
+            fallback_url, fallback_model, key_name = parts
+            fallback_key = os.environ.get(key_name) or dotenv.get(key_name) or ""
+            fallbacks.append((fallback_url, fallback_model, fallback_key))
+    elif settings.openrouter_fallback_model:
+        fallbacks.append((base_url, settings.openrouter_fallback_model, api_key))
+    return fallbacks
+
+
+def _make_router(
+    tenant: TenantConfig,
+    api_key_override: str | None = None,
+    tenant_id: str | None = None,
+):
     providers = {}
     models = {}
+    base_url = settings.llm_base_url.strip() or OpenRouterProvider.default_base_url
+    platform_api_key = settings.llm_api_key or settings.openrouter_api_key
+    global_model = settings.llm_model or settings.openrouter_model
+    timeout = _llm_timeout()
+    max_tokens = _llm_max_tokens()
     for role in ("agent", "teach", "cheap"):
         config = tenant.models.get(role)
         provider_name = config.provider if config else "openrouter"
-        model = (config.model if config else "") or settings.openrouter_model
-        models[role] = model
+        if api_key_override is not None and role == "agent" and provider_name != "openrouter":
+            raise ValueError("Resume processing requires an OpenAI-compatible agent model.")
+        model = (config.model if config else "") or global_model
+        models[role] = model if global_model else ""
         if provider_name == "openrouter":
-            # An empty env model is deliberately treated as unconfigured, even if a tenant
-            # file accidentally contains a placeholder model.
-            effective_model = model if settings.openrouter_model else ""
-            providers[role] = OpenRouterProvider(
-                settings.openrouter_api_key,
-                effective_model,
-                settings.request_timeout_seconds,
-                settings.openrouter_fallback_model,
+            effective_model = model if global_model else ""
+            api_key = api_key_override if api_key_override is not None and role == "agent" else platform_api_key
+            fallbacks = _llm_fallbacks(
+                base_url,
+                api_key,
+                api_key_override is None or tenant_id == "demo",
             )
-            if not settings.openrouter_model:
-                models[role] = ""
+            providers[role] = OpenRouterProvider(
+                api_key,
+                effective_model,
+                timeout,
+                client=None,
+                base_url=base_url,
+                max_tokens=max_tokens,
+                fallbacks=fallbacks,
+            )
         elif provider_name == "anthropic":
             providers[role] = AnthropicProvider()
         elif provider_name == "gemini":
@@ -84,6 +156,24 @@ def _make_router(tenant: TenantConfig):
         else:
             raise ValueError(f"Unsupported provider in tenant config: {provider_name}")
     return RoleBasedRouter(providers, models)
+
+
+def _tenant_openrouter_key(tenant_id: str) -> str:
+    platform_api_key = settings.llm_api_key or settings.openrouter_api_key
+    if not settings.tenant_openrouter_api_keys_json:
+        return platform_api_key if tenant_id == "demo" else ""
+    try:
+        credentials = json.loads(settings.tenant_openrouter_api_keys_json)
+    except json.JSONDecodeError as exc:
+        raise ValueError("TENANT_OPENROUTER_API_KEYS_JSON must be a JSON object.") from exc
+    if not isinstance(credentials, dict) or not all(
+        isinstance(key, str) and isinstance(value, str) for key, value in credentials.items()
+    ):
+        raise ValueError("TENANT_OPENROUTER_API_KEYS_JSON must map tenant IDs to API keys.")
+    tenant_key = credentials.get(tenant_id, "")
+    if tenant_key:
+        return tenant_key
+    return platform_api_key if tenant_id == "demo" else ""
 
 
 @app.get("/health")
@@ -95,6 +185,19 @@ async def health() -> dict[str, str]:
 async def websocket_endpoint(websocket: WebSocket) -> None:
     await websocket.accept()
     tenant_id: str | None = None
+    session_id: str | None = None
+    origin = (websocket.headers.get("origin") or "").rstrip("/")
+    if origin not in settings.allowed_origin_list:
+        close_reason = f"Origin {origin or '(missing)'} is not allowed"
+        await websocket.close(code=1008, reason=close_reason)
+        log.info(
+            "connection closed",
+            close_code=1008,
+            close_reason=close_reason,
+            tenant_id=tenant_id,
+            session_id=session_id,
+        )
+        return
     user: dict[str, Any] = {}
     tenant: TenantConfig | None = None
     app_id = "demo-hrms"
@@ -103,6 +206,8 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     live_sessions: dict[str, AgentSession] = {}
     pending: dict[str, asyncio.Future] = {}
     active_task: asyncio.Task | None = None
+    close_code: int | None = None
+    close_reason = ""
 
     async def send(payload: dict[str, Any]) -> None:
         await websocket.send_json(payload)
@@ -140,11 +245,38 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                         exp = claims.get("exp")
                         if exp is not None and float(exp) <= time.time():
                             raise IdentityError("Identity token has expired")
+                        user_id = str(claims.get("sub", ""))
+                        if not user_id:
+                            raise IdentityError("Verified identity token must include a subject.")
+                        claimed_profiles = claims.get("job_profiles", [])
+                        if not isinstance(claimed_profiles, list) or not all(
+                            isinstance(profile_id, str) for profile_id in claimed_profiles
+                        ):
+                            raise IdentityError("Invalid job_profiles identity claim.")
                         verified = True
+                        seeded_profiles = [
+                            JobProfile(
+                                tenant_id=tenant_id,
+                                id=profile_id,
+                                name=profile_id.replace("-", " ").title(),
+                            )
+                            for profile_id in claimed_profiles
+                        ]
+                        registered = training_store.bootstrap_verified_user(
+                            TenantUser(
+                                tenant_id=tenant_id,
+                                user_id=user_id,
+                                display_name=str(claims.get("name", user_id)),
+                                portal_role=str(claims.get("role", "")),
+                                job_profiles=claimed_profiles,
+                                team=str(claims["team"]) if claims.get("team") is not None else None,
+                            ),
+                            seeded_profiles,
+                        )
                         user = {
-                            "id": str(claims.get("sub", "")),
-                            "name": str(claims.get("name", message.user.get("name", ""))),
-                            "role": str(claims.get("role", message.user.get("role", ""))),
+                            "id": registered.user_id,
+                            "name": registered.display_name,
+                            "role": registered.portal_role,
                         }
                     else:
                         if settings.require_verified_identity:
@@ -152,9 +284,17 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                         verified = False
                         user = message.user
                         log.info("unverified_identity", tenant_id=tenant_id, user_id=str(user.get("id", user.get("name", "unknown"))))
+                    await send(server_message(
+                        "hello_ack",
+                        allowed_origins=settings.allowed_origin_list,
+                        tenant_id=tenant_id,
+                        verified=verified,
+                    ))
                     await send(server_message("state", state="idle"))
                 except (IdentityError, ValueError, TypeError) as exc:
                     await send(server_message("error", code="IDENTITY_ERROR", message=str(exc)))
+                    close_code = 1008
+                    close_reason = str(exc)
                     await websocket.close(code=1008)
                     return
                 continue
@@ -178,6 +318,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     active_task.cancel()
                 continue
             if isinstance(message, ResumeMessage):
+                session_id = message.session_id
                 session = session_store.get(tenant_id, message.session_id)
                 if session is None:
                     await send(server_message("error", code="SESSION_NOT_FOUND", message="Session not found."))
@@ -192,6 +333,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     await send(server_message("state", state="idle"))
                 continue
             if isinstance(message, UserMessage):
+                session_id = message.session_id
                 if active_task and not active_task.done():
                     await send(server_message("notice", text="A task is already running. Cancel it before starting another."))
                     continue
@@ -214,7 +356,72 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     continue
                 task_text = message.text
                 task_context = message.context
-                router = _make_router(tenant)
+                training_user = training_store.get_user(tenant_id, session.user_id) if verified else None
+                training_service = TrainingService(training_store, tenant) if training_user else None
+                if training_service and training_user:
+                    restricted_playbook = training_service.find_inaccessible_playbook(training_user, task_text)
+                    if restricted_playbook:
+                        _, refusal = training_service.request_access(
+                            training_user, restricted_playbook, locale=user_locale
+                        )
+                        await send(server_message("assistant_text", text=refusal, final=True))
+                        await send(server_message("state", state="idle"))
+                        continue
+                resume_task = contains_resume_data({"text": task_text, "context": task_context})
+                try:
+                    tenant_byok_key = _tenant_openrouter_key(tenant_id) if tenant.allow_resume_text_to_llm else ""
+                except ValueError as exc:
+                    await send(server_message("error", code="TENANT_CREDENTIAL_CONFIG", message=str(exc)))
+                    await send(server_message("state", state="idle"))
+                    continue
+                if resume_task and not tenant.allow_resume_text_to_llm:
+                    await send(server_message(
+                        "assistant_text",
+                        text="This tenant has not enabled sending resume data to an AI model. Ask your tenant admin to enable it with a tenant-owned API credential.",
+                        final=True,
+                    ))
+                    await send(server_message("state", state="idle"))
+                    continue
+                if resume_task and not tenant_byok_key:
+                    await send(server_message(
+                        "assistant_text",
+                        text="Resume processing is enabled, but the tenant-owned OpenRouter credential is not configured.",
+                        final=True,
+                    ))
+                    await send(server_message("state", state="idle"))
+                    continue
+                resume_data_allowed = tenant.allow_resume_text_to_llm and bool(tenant_byok_key)
+                if resume_data_allowed and tenant.models.get("agent", None) and tenant.models["agent"].provider != "openrouter":
+                    await send(server_message(
+                        "assistant_text",
+                        text="Resume processing currently requires OpenRouter configured with this tenant's own API credential.",
+                        final=True,
+                    ))
+                    await send(server_message("state", state="idle"))
+                    continue
+                training_context = (
+                    training_service.prompt_context(training_user, allow_resume_data=resume_data_allowed)
+                    if training_service and training_user else ""
+                )
+                def resolve_playbook(item_id: str):
+                    if training_service is None or training_user is None:
+                        return None, "Verified identity is required to use scoped playbooks."
+                    accessible = training_service.resolve_playbook(training_user, item_id)
+                    if accessible:
+                        return accessible, None
+                    restricted = training_store.get_item(tenant_id, item_id, approved_only=True)
+                    if restricted and restricted.kind == "playbook" and restricted.scope_type == "job_profile":
+                        _, refusal = training_service.request_access(
+                            training_user, restricted, locale=user_locale
+                        )
+                        return None, refusal
+                    return None, "No approved playbook is available to this user."
+
+                router = _make_router(
+                    tenant,
+                    tenant_byok_key if resume_data_allowed else None,
+                    tenant_id=tenant_id,
+                )
                 agent = AgentLoop(
                     router,
                     slow_notice_seconds=settings.slow_llm_notice_seconds,
@@ -248,15 +455,26 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                             confirm_action,
                             allowed_domains=manifest.get("allowed_domains", []),
                             sensitive_keywords=manifest.get("sensitive_action_keywords", []),
+                            training_context=training_context,
+                            resolve_playbook=resolve_playbook if training_service else None,
+                            resume_data_allowed=resume_data_allowed,
                         )
                     finally:
                         session.pending_action_id = None
 
                 active_task = asyncio.create_task(task_runner())
 
-    except WebSocketDisconnect:
-        pass
+    except WebSocketDisconnect as exc:
+        close_code = exc.code
+        close_reason = getattr(exc, "reason", "") or ""
     finally:
+        log.info(
+            "connection closed",
+            close_code=close_code,
+            close_reason=close_reason,
+            tenant_id=tenant_id,
+            session_id=session_id,
+        )
         if active_task and not active_task.done():
             for session in live_sessions.values():
                 if session.metadata.get("pending_tool"):
@@ -266,4 +484,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 await active_task
             except asyncio.CancelledError:
                 pass
+
+
+app.mount("/widget", StaticFiles(directory=BASE_DIR / "widget", html=True), name="widget")
 

@@ -2,6 +2,8 @@ app_id: demo-hrms
 name: Demo HRMS
 allowed_domains:
   - hrms.example.com
+  - 127.0.0.1
+  - localhost
 sensitive_action_keywords:
   - submit application
   - approve leave

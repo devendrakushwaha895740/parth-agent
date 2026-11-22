@@ -6,7 +6,7 @@ Connect to `/ws`, then send a `hello` before any other message:
 {"type":"hello","tenant_id":"demo","user":{"name":"A User","role":"employee"},"app_id":"demo-hrms","locale":"en"}
 ```
 
-An optional signed HS256 JWT may be supplied in `token`. Its `tenant_id` claim selects the tenant; `sub`, `name`, and `role` identify the user. Tokens require `IDENTITY_JWT_SECRET`. Without a token, the configured tenant and supplied user are accepted as unverified unless `REQUIRE_VERIFIED_IDENTITY=true`.
+An optional signed HS256 JWT may be supplied in `token`. Its `tenant_id` claim selects the tenant; `sub`, `name`, and `role` identify the user. A trusted `job_profiles` string-array claim can seed profile memberships on first registration. Tokens require `IDENTITY_JWT_SECRET`. Without a token, the configured tenant and supplied user are accepted as unverified unless `REQUIRE_VERIFIED_IDENTITY=true`; unverified users cannot retrieve scoped training or run playbooks.
 
 ## Client messages
 
@@ -27,6 +27,8 @@ An optional signed HS256 JWT may be supplied in `token`. Its `tenant_id` claim s
 - `notice`: `text`.
 - `error`: `code`, `message`.
 
-The browser should implement `read_page` as a compact snapshot with `url`, `title`, and interactive `elements` (or `interactive_elements`). Each element has a temporary `ref`, `role`, `label`, `value`, and `state`; `type` and `aria_label` may also be provided to enforce safety. Supported tool names are `read_page`, `click`, `type`, `select`, `press_key`, `scroll`, `navigate`, `wait_for`, `ask_user`, and the not-yet-implemented `run_playbook`.
+The browser should implement `read_page` as a compact snapshot with `url`, `title`, and interactive `elements` (or `interactive_elements`). Each element has a temporary `ref`, `role`, `label`, `value`, and `state`; `type` and `aria_label` may also be provided to enforce safety. Supported tool names are `read_page`, `click`, `type`, `select`, `press_key`, `scroll`, `navigate`, `wait_for`, `ask_user`, and `run_playbook`.
 
-Browser tool requests time out after eight seconds. After an action the agent requests a fresh `read_page` snapshot before continuing. A single `cancel` cancels the active task.
+Browser tool requests time out after eight seconds. After an action the agent requests a fresh `read_page` snapshot before continuing. A single `cancel` cancels the active task. For `run_playbook`, the server returns the approved scoped playbook steps to the agent; the agent executes them with the same guarded UI tools and verifies each action.
+
+On successful `hello`, the server sends `hello_ack` with `tenant_id`, `verified`, and `allowed_origins`. The widget must only execute tools while the current portal `location.origin` is in this list. The service validates the WebSocket `Origin` against the same comma-separated `ALLOWED_ORIGINS` setting used by HTTP CORS.

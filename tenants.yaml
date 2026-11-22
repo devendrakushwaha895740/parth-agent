@@ -1,5 +1,11 @@
 tenants:
   demo:
+    teach_portal_roles: [trainer, tenant_admin]
+    teach_job_profiles: [hr-manager]
+    tenant_approver_roles: [tenant_admin]
+    job_profile_approver_roles: [tenant_admin]
+    job_profile_approver_profiles: [hr-manager]
+    allow_resume_text_to_llm: true
     models:
       agent: {provider: openrouter, model: ""}
       teach: {provider: openrouter, model: ""}

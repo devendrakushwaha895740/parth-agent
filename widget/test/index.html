@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Parth Widget Test Portal</title>
+  <style>
+    body { max-width: 900px; margin: 2rem auto; padding: 0 1rem; color: #202b3c; font: 16px/1.5 system-ui, sans-serif; }
+    form { display: grid; grid-template-columns: repeat(auto-fit,minmax(230px,1fr)); gap: 1rem; padding: 1rem; border: 1px solid #d5dbe5; border-radius: 10px; }
+    label { display: grid; gap: .3rem; } input, select, button { padding: .5rem; }
+    .alert { padding: .75rem; background: #e7f5eb; border-radius: 6px; }
+    .custom-menu { display: inline-flex; gap: .5rem; align-items: center; }
+    table { width: 100%; margin-top: 1rem; border-collapse: collapse; } th,td { border: 1px solid #ccd3de; padding: .5rem; text-align: left; }
+    #self-check { padding: 1rem; margin-top: 1rem; background: #f3f5f8; border-radius: 8px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Parth generic UI test portal</h1>
+  <h2>Employee request</h2>
+  <div class="alert" role="alert">Demo alert: test values are local only.</div>
+  <form id="request-form">
+    <label>Employee name <input id="employee-name" name="employee" type="text" value=""></label>
+    <label>Start date <input id="start-date" name="startDate" type="date"></label>
+    <label>One-time code <input id="test-otp" name="otp" autocomplete="one-time-code" value="local-test-value"></label>
+    <label>Department
+      <select id="department" name="department">
+        <option value="">Choose one</option><option value="people">People</option><option value="engineering">Engineering</option>
+      </select>
+    </label>
+    <label><span>Notify manager</span><input id="notify" type="checkbox"></label>
+    <fieldset><legend>Request type</legend>
+      <label><input type="radio" name="requestType" value="leave">Leave</label>
+      <label><input type="radio" name="requestType" value="equipment">Equipment</label>
+    </fieldset>
+    <div class="custom-menu">
+      <button id="custom-dropdown" type="button" aria-haspopup="listbox" aria-expanded="false">Custom team</button>
+      <div id="custom-options" role="listbox" hidden>
+        <button role="option" type="button" data-value="design">Design team</button>
+        <button role="option" type="button" data-value="product">Product team</button>
+      </div>
+    </div>
+    <button id="add-row" type="button">Add table row</button>
+  </form>
+  <table id="request-table">
+    <thead><tr><th>Request</th><th>Status</th></tr></thead>
+    <tbody><tr><td>Annual leave</td><td>Draft</td></tr></tbody>
+  </table>
+  <h2>Self-check</h2>
+  <pre id="self-check" aria-live="polite">Running widget checks...</pre>
+
+  <script>
+    document.getElementById("custom-dropdown").addEventListener("click", event => {
+      const options = document.getElementById("custom-options");
+      options.hidden = !options.hidden;
+      event.currentTarget.setAttribute("aria-expanded", String(!options.hidden));
+    });
+    document.getElementById("custom-options").addEventListener("click", event => {
+      if (event.target.matches("[role=option]")) {
+        document.getElementById("custom-dropdown").textContent = event.target.textContent;
+        document.getElementById("custom-options").hidden = true;
+      }
+    });
+    document.getElementById("add-row").addEventListener("click", () => {
+      const row = document.createElement("tr");
+      row.id = "result-row";
+      row.innerHTML = "<td>Equipment request</td><td>Added</td>";
+      document.querySelector("#request-table tbody").append(row);
+    });
+  </script>
+  <script type="module" src="./self-check.js"></script>
+  <script src="../parth.js" data-tenant="demo" data-app="demo-hrms" data-user-name="" data-user-role="" defer></script>
+</body>
+</html>

@@ -13,6 +13,7 @@ src/parth/agent/loop.py
 src/parth/agent/session.py
 src/parth/llm/__init__.py
 src/parth/llm/base.py
+src/parth/llm/normalize.py
 src/parth/llm/openrouter.py
 src/parth/llm/router.py
 src/parth/llm/stubs.py
@@ -25,6 +26,12 @@ src/parth/tools/__init__.py
 src/parth/tools/executor.py
 src/parth/tools/registry.py
 src/parth/tools/ui_tools.py
+src/parth/training/__init__.py
+src/parth/training/api.py
+src/parth/training/models.py
+src/parth/training/privacy.py
+src/parth/training/service.py
+src/parth/training/store.py
 src/parth/voice/__init__.py
 src/parth/voice/base.py
 src/parth_agent.egg-info/PKG-INFO
@@ -33,3 +40,6 @@ src/parth_agent.egg-info/dependency_links.txt
 src/parth_agent.egg-info/requires.txt
 src/parth_agent.egg-info/top_level.txt
 tests/test_agent.py
+tests/test_training.py
+tests/test_training_api.py
+tests/test_widget_server.py

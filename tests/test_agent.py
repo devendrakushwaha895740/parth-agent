@@ -128,6 +128,39 @@ async def test_malformed_tool_json_is_returned_as_tool_error_and_model_retries()
 
 
 @pytest.mark.asyncio
+async def test_history_keeps_latest_snapshot_and_at_most_eight_non_system_messages():
+    provider = ScriptedProvider([
+        *[
+            LlmResponse(tool_calls=[ToolCall(f"read-{index}", "read_page")])
+            for index in range(5)
+        ],
+        LlmResponse(content="Finished."),
+    ])
+    events = []
+    snapshot_number = 0
+
+    async def execute(name, args):
+        nonlocal snapshot_number
+        snapshot = {"url": "https://hrms.example.com", "title": f"snapshot-{snapshot_number}"}
+        snapshot_number += 1
+        return ToolResult(name, snapshot)
+
+    await make_loop(provider).run_task(
+        make_session(),
+        "read the page",
+        {},
+        lambda event: collect_event(events, event),
+        execute,
+        None,
+    )
+
+    assert all(len(messages) <= 9 for messages in provider.seen_messages)
+    latest_history = str(provider.seen_messages[-1])
+    assert "snapshot-4" in latest_history
+    assert "snapshot-0" not in latest_history
+
+
+@pytest.mark.asyncio
 async def test_slow_provider_emits_exactly_one_notice_per_task():
     provider = ScriptedProvider([
         LlmResponse(tool_calls=[ToolCall("read", "read_page")]),
