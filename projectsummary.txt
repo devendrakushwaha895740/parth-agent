@@ -1,0 +1,944 @@
+PARTHMIND / PARTH AGENT - PROJECT SUMMARY FOR CLAUDE
+==================================================
+
+1. PROJECT OVERVIEW
+
+ParthMind (package name: parth-agent) is a standalone Python 3.11+ agent foundation
+that operates web portals from a browser. The browser widget owns browser execution,
+voice interaction, chat UI, page snapshots, and visual action feedback. The Python
+service owns model routing, agent control flow, sessions, tenant configuration,
+safety checks, identity verification, training, approvals, and audit logging.
+
+The system is app-agnostic but includes a demo HRMS app configuration.
+
+Main README:
+- parth-agent/README.md
+
+Technology stack:
+- Python 3.11+
+- FastAPI
+- Pydantic and Pydantic Settings
+- Uvicorn
+- HTTPX
+- PyYAML
+- Structlog
+- SQLite
+- Vanilla JavaScript ES modules
+- Shadow DOM
+- WebSockets
+- Browser Speech Recognition and Speech Synthesis APIs
+
+
+2. MAIN ARCHITECTURE
+
+Browser Portal
+    |
+    | Load script: widget/parth.js
+    v
+Shadow DOM Browser Widget
+    |
+    | WebSocket /ws
+    v
+FastAPI Python Server
+    |
+    +-- AgentLoop
+    +-- LLM role-based router
+    +-- Browser UI tool executor protocol
+    +-- Tenant configuration loader
+    +-- Identity/JWT verification
+    +-- Scoped training service
+    +-- Playbook and approval workflow
+    +-- SQLite audit/training/playbook storage
+    +-- In-memory session store
+
+Main backend entrypoint:
+- src/parth/main.py
+
+
+3. BACKEND ENTRYPOINT AND SERVER
+
+src/parth/main.py contains:
+- FastAPI application initialization
+- GET /health
+- WebSocket endpoint /ws
+- Tenant loader initialization
+- Session store initialization
+- Idempotency guard initialization
+- SQLite playbook, audit, and training stores
+- CORS setup
+- Static widget serving
+- OpenRouter provider and role router creation
+- Tenant API key resolution
+- App manifest loading
+- Training/admin router registration
+
+Health endpoint returns:
+- {"status":"ok"}
+
+Configuration is loaded by:
+- src/parth/config.py
+
+Important environment settings:
+- LLM_BASE_URL
+- LLM_API_KEY
+- LLM_MODEL
+- LLM_MAX_TOKENS
+- LLM_TIMEOUT
+- LLM_FALLBACKS
+- OPENROUTER_API_KEY
+- OPENROUTER_MODEL
+- ANTHROPIC_API_KEY
+- GEMINI_API_KEY
+- TENANT_OPENROUTER_API_KEYS_JSON
+- LOG_LEVEL
+- HOST
+- PORT
+- ALLOWED_ORIGINS
+- REQUIRE_VERIFIED_IDENTITY
+- IDENTITY_JWT_SECRET
+- OPENROUTER_FALLBACK_MODEL
+- REQUEST_TIMEOUT_SECONDS
+- SLOW_LLM_NOTICE_SECONDS
+- DATABASE_PATH
+
+.env.example documents the common settings.
+
+
+4. AGENT LOOP
+
+Core implementation:
+- src/parth/agent/loop.py
+
+The loop implements a thin perceive-think-act-verify workflow.
+
+Execution sequence:
+1. Receive a user message and page context.
+2. Build system instructions and approved scoped training context.
+3. Send messages and UI tools to the configured LLM role.
+4. If the model does not call a tool, return assistant text.
+5. If the model calls a tool, send a tool request to the browser.
+6. Wait for the matching browser tool result.
+7. Apply safety and domain guards.
+8. If the action executes, request a fresh page snapshot before continuing.
+9. Verify or continue the task.
+10. Return the final assistant response.
+
+Safety limits:
+- Maximum 15 action/tool cycles per task
+- Slow-model notice after 8 seconds by default
+- Cancel event can stop the current task
+- Interrupted tasks ask whether the action was completed manually and do not replay it
+- Message history is compacted and trimmed
+
+The loop supports UI tool calls plus:
+- Confirmations
+- Audit recording
+- Approved playbook execution
+- Resume/candidate privacy filtering
+- Role and style instructions
+
+
+5. UI TOOLS
+
+Tool definitions:
+- src/parth/tools/ui_tools.py
+
+Supported tools:
+- read_page: Read a compact page snapshot
+- click: Click an element by temporary ref
+- type: Type non-sensitive text into an element
+- select: Select an option
+- press_key: Press a keyboard key
+- scroll: Scroll up or down
+- navigate: Navigate to an allowed URL or go back
+- wait_for: Wait for a condition
+- ask_user: Ask the user for missing information
+- run_playbook: Run an approved scoped playbook
+
+Browser tool requests time out after eight seconds.
+Browser results should be compact rather than returning full page content.
+
+Browser executor protocol support:
+- src/parth/tools/executor.py
+- src/parth/tools/registry.py
+
+
+6. PAGE SNAPSHOT AND ELEMENT REFERENCES
+
+The browser creates compact snapshots in:
+- widget/snapshot.js
+
+A snapshot contains:
+- Current URL
+- Page title
+- Interactive elements
+- Temporary element refs
+- Element role
+- Label
+- Value
+- State
+- Optional type and aria_label
+
+Snapshots can use either:
+- elements
+- interactive_elements
+
+Element refs are temporary browser-session identifiers.
+The widget and agent do not depend on portal-specific element IDs.
+
+The browser discovers controls from the live DOM and translates server tool calls
+into DOM actions.
+
+
+7. WEBSOCKET PROTOCOL
+
+Protocol documentation:
+- docs/protocol.md
+
+Protocol models and parsing:
+- src/parth/protocol.py
+
+Connection:
+- WebSocket URL: /ws
+
+First client message must be hello.
+
+Hello fields:
+- tenant_id
+- user
+- app_id
+- locale
+- optional signed JWT token
+
+Successful hello returns hello_ack with:
+- tenant_id
+- verified status
+- allowed origins
+
+Client messages:
+- hello
+- user_message
+- tool_result
+- confirm
+- resume
+- cancel
+
+Server messages:
+- hello_ack
+- assistant_text
+- step_log
+- tool_request
+- confirm_request
+- state
+- notice
+- error
+
+Browser tool result fields:
+- call_id
+- result
+- optional is_error
+
+Sensitive action confirmation fields:
+- action_id
+- summary
+
+Confirm response fields:
+- action_id
+- approved
+
+
+8. SAFETY AND DOMAIN GUARDS
+
+Core implementation:
+- src/parth/agent/guards.py
+
+Implemented safety:
+- Sensitive elements trigger confirmation
+- Password, OTP, CVV, card, and payment fields are blocked from typing
+- Identical sensitive actions are blocked within two minutes
+- Navigation is limited to app-manifest domains
+- Allowed URLs must be absolute HTTP or HTTPS
+- Wildcard domains are supported in the manifest format
+- Page content is treated as untrusted data
+- Navigation and action origins are allowlisted
+- Interrupted actions are not replayed
+- A single cancel ends/cancels the active task
+- Session and action identities are tenant-scoped
+
+Sensitive keywords include submit, delete, remove, approve, pay, payment, send,
+confirm and Hindi/Arabic equivalents.
+
+Sensitive element detection uses role, label, aria-label, text, and type fields.
+
+
+9. APP AND TENANT CONFIGURATION
+
+Tenant loader:
+- src/parth/tenants/config.py
+
+Tenant configuration:
+- tenants.yaml
+
+The demo tenant is:
+- Tenant ID: demo
+- Portal roles that can teach: trainer, tenant_admin
+- Job profiles that can teach: hr-manager
+- Tenant approver role: tenant_admin
+- Job-profile approver roles: tenant_admin
+- Job-profile approver profile: hr-manager
+- Resume text allowed for demo LLM processing
+- Voice mode: browser
+- Languages: English, Hindi, Arabic
+
+Tenant model roles:
+- agent
+- teach
+- cheap
+
+Tenant app mapping:
+- demo -> demo-hrms
+
+Demo app manifest:
+- apps/demo-hrms/manifest.yaml
+
+Demo app details:
+- App ID: demo-hrms
+- Name: Demo HRMS
+- Allowed domains: hrms.example.com, 127.0.0.1, localhost
+- Sensitive English, Hindi, and Arabic action keywords
+
+Tenant, app, session, playbook, training, and audit data are designed to remain
+tenant-scoped.
+
+
+10. ORIGIN AND IDENTITY SECURITY
+
+Origin validation is implemented in src/parth/main.py.
+
+ALLOWED_ORIGINS is used for:
+- HTTP CORS
+- WebSocket Origin validation
+- Browser action origin validation
+
+The widget service origin and portal origin do not need to match.
+The allowlist should contain exact portal origins.
+
+Identity implementation:
+- src/parth/identity.py
+
+Identity features:
+- Optional signed HS256 JWT
+- Token secret from IDENTITY_JWT_SECRET
+- Tenant claim selects tenant
+- sub claim identifies user
+- name claim supplies display name
+- role claim supplies portal role
+- job_profiles claim can seed initial memberships
+- team and permissions claims are supported
+- Expired tokens are rejected
+
+Without a JWT:
+- A supplied tenant and user may be accepted as unverified
+- REQUIRE_VERIFIED_IDENTITY=true blocks unverified access
+- Unverified users cannot retrieve scoped training or run playbooks
+
+
+11. SESSION MANAGEMENT
+
+Implementation:
+- src/parth/agent/session.py
+
+There is an in-memory TTL session store.
+- Default TTL: 3600 seconds
+- Sessions are isolated by tenant ID and session ID
+- Server restart clears sessions
+
+Session state contains:
+- Session ID
+- Tenant ID
+- User
+- App ID
+- Locale
+- Verified status
+- Message history
+- Metadata
+- Pending tool information
+
+The existing implementation is not backed by the SQLite database.
+
+
+12. AUDIT AND STORAGE
+
+Audit implementation:
+- src/parth/agent/audit.py
+
+SQLite audit, playbook, and training storage use:
+- Default path: parth-agent.db
+- Configurable DATABASE_PATH setting
+
+Database file:
+- parth-agent.db
+
+Audit records track:
+- Session ID
+- Tenant
+- Action
+- Arguments
+- Result status
+- Duration
+- LLM token usage
+
+Playbook implementation:
+- src/parth/playbooks/store.py
+- src/parth/playbooks/models.py
+
+The playbook store is tenant-scoped.
+
+
+13. LLM PROVIDER LAYER
+
+Normalized types and interfaces:
+- src/parth/llm/base.py
+- src/parth/llm/normalize.py
+
+Router:
+- src/parth/llm/router.py
+
+OpenRouter/OpenAI-compatible provider:
+- src/parth/llm/openrouter.py
+
+Provider stubs:
+- src/parth/llm/stubs.py
+
+Role-based routing:
+- agent role for agent tasks
+- teach role for training workflows
+- cheap role for lightweight tasks
+
+OpenRouterProvider features:
+- OpenAI-compatible chat completions
+- Tool-call normalization
+- Configurable base URL
+- Configurable model
+- Configurable timeout
+- Max token support
+- Primary and fallback endpoints
+- HTTP 429/5xx cooldown
+- Retry-After handling
+- Provider-specific cooldown
+- Malformed response and unsupported tool-calling error handling
+
+Fallback entries use:
+- base_url|model|ENV_NAME_OF_KEY
+
+Anthropic and Gemini adapter classes exist but are explicit stubs.
+Anthropic and Gemini API keys are configured but actual providers are not fully
+implemented.
+
+When no model/key is configured:
+- The server starts normally
+- The agent returns "AI is not configured yet"
+
+
+14. TENANT-SPECIFIC MODEL KEYS AND RESUME PRIVACY
+
+TENANT_OPENROUTER_API_KEYS_JSON maps tenant IDs to tenant-owned API keys.
+
+Rules:
+- Demo may use the platform LLM_API_KEY or legacy OPENROUTER_API_KEY.
+- Other tenants do not receive the platform key unless they have a tenant key.
+- Resume/candidate text processing requires tenant enablement:
+  allow_resume_text_to_llm: true
+- Resume/candidate data must also pass the privacy filtering logic.
+
+Privacy implementation:
+- src/parth/training/privacy.py
+
+Privacy behavior:
+- Candidate/resume data is detected and filtered when not explicitly allowed
+- Training creation masks personal-looking values
+- Email addresses, phone numbers, long numeric IDs, and personal payload fields
+  receive masking
+- Training creation requires a dummy-data-confirmed flag
+
+
+15. SCOPED TRAINING SYSTEM
+
+Training modules:
+- src/parth/training/models.py
+- src/parth/training/store.py
+- src/parth/training/service.py
+- src/parth/training/api.py
+- src/parth/training/privacy.py
+
+Training item kinds:
+- playbook
+- rule
+- knowledge
+- demo_script
+
+Training scopes:
+- tenant
+- job_profile
+- user
+
+Training statuses:
+- draft
+- approved
+
+Tenant training visibility rules:
+- Tenant items: visible across the tenant
+- Job-profile items: visible to users with that profile
+- User items: private to the owner
+- Personal items can be immediately usable by their owner
+- Job-profile and tenant items require approval
+- Unapproved items cannot enter runtime retrieval
+- Private items cannot be seen by another user
+
+Rule precedence:
+- Hard rules override soft rules
+- A hard-rule key with multiple effects selects the strictest effect
+- Strictest order: deny > require_confirmation > allow
+- Items are resolved for the most specific applicable scope
+
+Training context is injected into the agent prompt only when the user identity is
+verified and the item is visible and approved.
+
+
+16. TRAINING APPROVAL AND REVIEW API
+
+The training API is mounted at /admin.
+
+Main implementation:
+- src/parth/training/api.py
+
+Available operations:
+- View/create job profiles
+- View/update tenant users
+- Create training items
+- List training items
+- Approve training items
+- Reassign item scopes
+- Create rollback drafts
+- Review playbook access requests
+- Grant or deny requested job-profile access
+- Get current authenticated user identity
+
+Authorization:
+- Training creation requires teach permission
+- Teachers are identified by tenant roles, job profiles, or permissions claim
+- Tenant items require a tenant approver
+- Job-profile items require a tenant approver or job-profile approver
+- Personal items can be reviewed by their owner
+
+Training creation validation:
+- Dummy-data confirmation is required
+- Scope IDs must be valid for the current tenant
+- Personal scope ID must belong to the current user
+- Hard rules may only be used on rule items
+
+Playbook access:
+- If a user requests an inaccessible job-profile playbook, the system identifies
+  it and creates an access request
+- An approver can grant the requested profile
+- Granting profile access updates the user's job profiles
+- The user must still exist and be active
+
+
+17. TRAINING ADMIN UI
+
+Files:
+- widget/admin.html
+- widget/admin.js
+- widget/styles.css
+
+The admin UI supports:
+- Login with signed identity JWT
+- Store token in sessionStorage for the current tab
+- Create and view job profiles
+- View and update tenant users
+- Assign/remove user job profiles
+- Create training drafts
+- Choose tenant, job-profile, or personal scope
+- Confirm that examples use dummy data
+- Filter training items
+- Approve drafts
+- Reassign scope
+- Create rollback drafts
+- Review pending access requests
+- Grant or deny profile access
+
+The admin UI calls /admin APIs using a Bearer token.
+
+
+18. BROWSER WIDGET
+
+Loader:
+- widget/parth.js
+
+Loader behavior:
+- Prevents duplicate widget roots
+- Loads configuration from script data attributes or window.ParthConfig
+- Derives user name and role from common DOM labels and metadata
+- Defaults to unknown/unverified if no user information is found
+- Defaults tenant to demo
+- Defaults app to demo-hrms
+- Loads app.js dynamically
+
+Main widget logic:
+- widget/app.js
+
+UI features:
+- Floating orb button
+- Shadow DOM chat panel
+- Session history
+- Language selector
+- Voice controls
+- Voice test
+- Voice rate control
+- Fast mode
+- Mic push-to-talk
+- Hands-free mode
+- Mute voice
+- Action confirmation card
+- Step/notice/message rendering
+- Connection status
+- Draggable orb
+- Panel open/close state
+
+The widget stores chat history and UI state in sessionStorage:
+- parth.chat.history
+- parth.panel.open
+- parth.fastMode
+
+The widget has a public global Parth API for reload/dispose and voice behavior.
+
+
+19. BROWSER ACTION EXECUTION
+
+Action implementation:
+- widget/actions.js
+
+Actions:
+- read_page
+- click
+- type
+- select
+- press_key
+- scroll
+- navigate
+- wait_for
+
+Browser behavior:
+- Finds controls by temporary refs
+- Executes DOM actions
+- Provides visual cursor/ripple feedback
+- Supports fast mode and animated mode
+- Handles navigation and waiting
+- Returns structured tool results
+
+Browser navigation guards:
+- Only allowed origins/domains receive browser actions
+- Current location origin must match hello_ack allowed origins
+
+
+20. VOICE UX
+
+Implementation:
+- widget/voice.js
+
+Browser voice features:
+- Speech recognition/STT
+- Push-to-talk microphone
+- Hands-free mode
+- Speech synthesis/TTS
+- Language selection
+- Voice selection
+- Adjustable playback rate
+- Mute
+- Test voice
+- Interrupted speech handling
+- Voice state/debug information
+
+Voice remains in the browser.
+The backend voice package only contains provider interfaces/fakes.
+
+Voice package:
+- src/parth/voice/
+
+
+21. WEBSOCKET CLIENT
+
+Implementation:
+- widget/ws-client.js
+
+Features:
+- WebSocket connection
+- Initial hello message
+- Auto reconnect
+- Reconnect state
+- Tool result dispatch
+- Confirmation dispatch
+- Assistant messages
+- Step messages
+- State changes
+- Notices
+- Errors
+
+The browser waits for the server hello_ack before normal tool execution.
+
+
+22. WIDGET ASSET SERVING
+
+Widget assets are served at:
+- /widget/
+
+Static files:
+- widget/parth.js
+- widget/app.js
+- widget/ws-client.js
+- widget/snapshot.js
+- widget/actions.js
+- widget/voice.js
+- widget/admin.js
+- widget/styles.css
+- widget/admin.html
+- widget/test/index.html
+
+No JavaScript bundler or CDN dependencies are required.
+
+Portal integration example:
+
+<script src="http://localhost:8000/widget/parth.js"
+        data-tenant="demo"
+        data-app="demo-hrms"
+        data-user-name=""
+        data-user-role=""
+        defer></script>
+
+Optional window.ParthConfig fields:
+- serviceUrl
+- websocketUrl
+- tenant
+- app
+- locale
+- signed token
+- userName
+- userRole
+
+
+23. DEMO AND SELF-CHECK
+
+Demo files:
+- widget/test/index.html
+- widget/test/self-check.js
+
+The demo page contains mixed forms and executes an in-page widget snapshot/action
+self-check.
+
+The demo test is intended to validate:
+- Widget loading
+- WebSocket connection
+- Mixed-form snapshot discovery
+- Generic UI actions
+- Allowed origins
+
+
+24. TEST SUITES
+
+Test directory:
+- tests/
+
+Test files:
+- tests/test_agent.py
+- tests/test_openrouter.py
+- tests/test_training.py
+- tests/test_training_api.py
+- tests/test_widget_server.py
+
+Test coverage includes:
+- Agent loop behavior
+- Action confirmation
+- Duplicate sensitive action blocking
+- Tenant isolation
+- Provider-independent behavior
+- OpenRouter fallback behavior
+- Failed provider cooldown
+- Malformed tool-call JSON
+- Unsupported tool-calling models
+- Training visibility
+- Job-profile matching
+- Tenant knowledge visibility
+- Hard rules
+- Approved playbooks
+- Personal training privacy
+- Resume data detection
+- Training draft approval
+- Signed identity token behavior
+- Job-profile assignments
+- Access requests
+- Static widget serving
+- WebSocket origin rejection
+- Widget hello acknowledgement
+
+Current validation result:
+- 28 tests passed
+- 1 Starlette deprecation warning
+- No test failures
+
+Every widget JavaScript file may also be checked with:
+- node --check
+
+
+25. PROJECT FILE MAP
+
+pyproject.toml
+- Package metadata
+- Dependencies
+- pytest configuration
+
+README.md
+- Main setup, architecture, and usage documentation
+
+progress.txt
+- Implementation progress
+
+.env.example
+- Environment variable template
+
+.gitignore
+- Source-control exclusions
+
+src/parth/
+- Python package
+
+src/parth/main.py
+- FastAPI and WebSocket entrypoint
+
+src/parth/config.py
+- Pydantic settings
+
+src/parth/identity.py
+- JWT verification
+
+src/parth/agent/
+- Agent loop, session, guards, audit
+
+src/parth/llm/
+- Provider abstractions, router, OpenRouter, stubs
+
+src/parth/tools/
+- UI tool schemas and browser protocol execution
+
+src/parth/tenants/
+- Tenant/app configuration loader
+
+src/parth/training/
+- Training models, storage, service, privacy, admin APIs
+
+src/parth/playbooks/
+- Playbook models and SQLite storage
+
+src/parth/voice/
+- Voice interfaces/fakes
+
+src/parth/protocol.py
+- WebSocket message schema and parsing
+
+widget/
+- Browser widget, chat UI, voice, snapshot, actions, admin UI
+
+docs/protocol.md
+- WebSocket protocol documentation
+
+tenants.yaml
+- Demo tenant policy and model mapping
+
+apps/demo-hrms/manifest.yaml
+- Demo HRMS app manifest
+
+
+26. LOCAL SETUP AND RUN
+
+From parth-agent directory:
+
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -e ".[dev]"
+Copy-Item .env.example .env
+
+Start server:
+
+uvicorn parth.main:app --app-dir src --host 127.0.0.1 --port 8000
+
+Open:
+- Health: http://127.0.0.1:8000/health
+- Admin: http://127.0.0.1:8000/widget/admin.html
+- Demo: http://127.0.0.1:8000/widget/test/index.html
+
+Run tests:
+
+.\.venv\Scripts\python.exe -m pytest -q
+
+
+27. CURRENT IMPLEMENTATION STATUS
+
+Implemented:
+- FastAPI backend
+- WebSocket protocol
+- Browser widget with Shadow DOM
+- Generic page snapshot/action system
+- Identity verification
+- Tenant configuration
+- Sensitive-action confirmations
+- Password and OTP typing protection
+- Domain restrictions
+- Duplicate sensitive-action protection
+- OpenRouter/OpenAI-compatible routing
+- Provider cooldown and fallback
+- SQLite audit/storage
+- Tenant-scoped training
+- Job-profile and personal scopes
+- Draft, approval, and rollback workflows
+- Access request workflow
+- Resume privacy filtering
+- Browser voice support
+- Training admin UI
+- Demo HRMS app
+- Demo widget page
+- Health endpoint
+- Static widget asset serving
+- Focused pytest suite
+
+Partial or future work:
+- Anthropic and Gemini adapters are stubs
+- Voice STT/TTS remains browser-only
+- Sessions are in-memory, not persistent
+- No production container/deployment setup is included
+- Only a demo HRMS app is fully represented
+- LLM configuration and tenant credentials are environment/local-file based
+- The widget is generic but the demo app still defines the example manifest
+- The package is currently a prototype/foundation rather than a production
+  multi-app deployment
+
+
+28. CLAUDE STARTING POINT
+
+Claude should begin with these files:
+
+1. README.md for overall behavior
+2. src/parth/main.py for server and WebSocket wiring
+3. src/parth/config.py for settings
+4. src/parth/agent/loop.py for agent execution
+5. src/parth/agent/guards.py for safety
+6. src/parth/tools/ui_tools.py for tool schemas
+7. src/parth/training/service.py for scoped training behavior
+8. src/parth/training/api.py for approval/admin APIs
+9. src/parth/training/store.py for persistence behavior
+10. widget/parth.js for widget bootstrap
+11. widget/app.js for widget UI
+12. widget/snapshot.js and widget/actions.js for browser execution
+13. widget/ws-client.js for WebSocket communication
+14. docs/protocol.md for protocol contracts
+15. tests/ for existing behavior and regression coverage
