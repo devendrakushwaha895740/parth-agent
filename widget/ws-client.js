@@ -202,7 +202,7 @@ export class ParthSocket {
     switch (message.type) {
       case "hello_ack":
         this.allowedOrigins = Array.isArray(message.allowed_origins) ? message.allowed_origins : [];
-        this.ready = this.allowedOrigins.includes(location.origin);
+        this.ready = this.isOriginAllowed(location.origin);
         this.ui.setConnection(this.ready);
         if (!this.ready) {
           this.ui.addStep("This page origin is not allowed by the Parth service.");
@@ -239,6 +239,17 @@ export class ParthSocket {
           if (this.pendingConfirmation !== message.action_id) return;
           this.pendingConfirmation = null;
           this.send({ type: "confirm", action_id: message.action_id, approved });
+        });
+        break;
+      case "openrouter_key_request":
+        this.ui.askSecret(message.prompt || "Enter a replacement OpenRouter API key.", apiKey => {
+          if (!this.sendRaw({
+            type: "openrouter_key",
+            request_id: message.request_id,
+            api_key: apiKey || ""
+          })) {
+            this.ui.addStep("The connection was lost before the key could be sent. Please reconnect and retry.");
+          }
         });
         break;
       case "tool_request":
@@ -291,7 +302,7 @@ export class ParthSocket {
   }
 
   async handleTool(message) {
-    if (!this.ready || !this.allowedOrigins.includes(location.origin)) {
+    if (!this.ready || !this.isOriginAllowed(location.origin)) {
       this.send({
         type: "tool_result",
         call_id: message.call_id,
@@ -374,7 +385,13 @@ export class ParthSocket {
   }
 
   sendRaw(message) {
-    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+    if (this.socket?.readyState !== WebSocket.OPEN) return false;
+    this.socket.send(JSON.stringify(message));
+    return true;
+  }
+
+  isOriginAllowed(origin) {
+    return this.allowedOrigins.includes("*") || this.allowedOrigins.includes(origin);
   }
 
   flushQueue() {

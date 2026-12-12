@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ from parth.protocol import (
     CancelMessage,
     ConfirmMessage,
     Hello,
+    OpenRouterKeyMessage,
     ResumeMessage,
     ToolResultMessage,
     UserMessage,
@@ -52,13 +54,20 @@ audit_store = SQLiteAuditStore(settings.database_path)
 training_store = SQLiteTrainingStore(settings.database_path)
 app = FastAPI(title="Parth Agent", version="0.1.0")
 app.include_router(create_training_router(training_store, tenant_loader, settings.identity_jwt_secret))
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.allowed_origin_list,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+
+def _configure_cors(application: FastAPI) -> None:
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=[] if settings.unrestricted_mode else settings.allowed_origin_list,
+        allow_origin_regex=".*" if settings.unrestricted_mode else None,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+
+_configure_cors(app)
 
 
 def _read_manifest(tenant: TenantConfig, app_id: str) -> dict[str, Any]:
@@ -187,7 +196,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     tenant_id: str | None = None
     session_id: str | None = None
     origin = (websocket.headers.get("origin") or "").rstrip("/")
-    if origin not in settings.allowed_origin_list:
+    if not settings.unrestricted_mode and origin not in settings.allowed_origin_list:
         close_reason = f"Origin {origin or '(missing)'} is not allowed"
         await websocket.close(code=1008, reason=close_reason)
         log.info(
@@ -205,6 +214,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     verified = False
     live_sessions: dict[str, AgentSession] = {}
     pending: dict[str, asyncio.Future] = {}
+    pending_api_keys: dict[str, asyncio.Future] = {}
     active_task: asyncio.Task | None = None
     close_code: int | None = None
     close_reason = ""
@@ -222,6 +232,20 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         finally:
             pending.pop(call_id, None)
             session.metadata.pop("pending_tool", None)
+
+    async def request_openrouter_key() -> str | None:
+        request_id = str(uuid.uuid4())
+        future = asyncio.get_running_loop().create_future()
+        pending_api_keys[request_id] = future
+        try:
+            await send(server_message(
+                "openrouter_key_request",
+                request_id=request_id,
+                prompt="OpenRouter credits are exhausted. Enter a replacement API key to retry this task.",
+            ))
+            return await future
+        finally:
+            pending_api_keys.pop(request_id, None)
 
     try:
         while True:
@@ -286,7 +310,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                         log.info("unverified_identity", tenant_id=tenant_id, user_id=str(user.get("id", user.get("name", "unknown"))))
                     await send(server_message(
                         "hello_ack",
-                        allowed_origins=settings.allowed_origin_list,
+                        allowed_origins=["*"] if settings.unrestricted_mode else settings.allowed_origin_list,
                         tenant_id=tenant_id,
                         verified=verified,
                     ))
@@ -312,6 +336,19 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 future = pending.get(message.action_id)
                 if future and not future.done():
                     future.set_result(message.approved)
+                continue
+            if isinstance(message, OpenRouterKeyMessage):
+                future = pending_api_keys.get(message.request_id)
+                if future and not future.done():
+                    api_key = message.api_key.strip()
+                    if len(api_key) > 4096:
+                        await send(server_message(
+                            "error",
+                            code="OPENROUTER_KEY_INVALID",
+                            message="The OpenRouter API key is too long.",
+                        ))
+                    else:
+                        future.set_result(api_key or None)
                 continue
             if isinstance(message, CancelMessage):
                 if active_task and not active_task.done():
@@ -453,11 +490,15 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                             send,
                             executor.execute,
                             confirm_action,
-                            allowed_domains=manifest.get("allowed_domains", []),
+                            allowed_domains=(
+                                None if settings.unrestricted_mode
+                                else manifest.get("allowed_domains", [])
+                            ),
                             sensitive_keywords=manifest.get("sensitive_action_keywords", []),
                             training_context=training_context,
                             resolve_playbook=resolve_playbook if training_service else None,
                             resume_data_allowed=resume_data_allowed,
+                            request_openrouter_key=request_openrouter_key,
                         )
                     finally:
                         session.pending_action_id = None

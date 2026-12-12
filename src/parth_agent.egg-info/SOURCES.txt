@@ -40,6 +40,7 @@ src/parth_agent.egg-info/dependency_links.txt
 src/parth_agent.egg-info/requires.txt
 src/parth_agent.egg-info/top_level.txt
 tests/test_agent.py
+tests/test_openrouter.py
 tests/test_training.py
 tests/test_training_api.py
 tests/test_widget_server.py

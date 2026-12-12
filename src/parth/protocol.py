@@ -37,6 +37,12 @@ class ConfirmMessage(ProtocolMessage):
     approved: bool
 
 
+class OpenRouterKeyMessage(ProtocolMessage):
+    type: Literal["openrouter_key"]
+    request_id: str
+    api_key: str
+
+
 class ResumeMessage(ProtocolMessage):
     type: Literal["resume"]
     session_id: str
@@ -47,7 +53,10 @@ class CancelMessage(ProtocolMessage):
     type: Literal["cancel"]
 
 
-ClientMessage = Hello | UserMessage | ToolResultMessage | ConfirmMessage | ResumeMessage | CancelMessage
+ClientMessage = (
+    Hello | UserMessage | ToolResultMessage | ConfirmMessage | OpenRouterKeyMessage
+    | ResumeMessage | CancelMessage
+)
 
 
 def parse_client_message(payload: Any) -> ClientMessage:
@@ -57,6 +66,7 @@ def parse_client_message(payload: Any) -> ClientMessage:
         "user_message": UserMessage,
         "tool_result": ToolResultMessage,
         "confirm": ConfirmMessage,
+        "openrouter_key": OpenRouterKeyMessage,
         "resume": ResumeMessage,
         "cancel": CancelMessage,
     }

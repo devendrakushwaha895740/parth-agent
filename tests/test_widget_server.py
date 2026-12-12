@@ -1,19 +1,31 @@
 import uuid
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from parth.config import get_settings
 from parth.llm.base import LlmProvider, LlmResponse
+from parth.llm.openrouter import OpenRouterProvider, QuotaExceededError
 from parth.llm.router import RoleBasedRouter
-from parth.main import _tenant_openrouter_key, app, tenant_loader
+from parth.main import _configure_cors, _tenant_openrouter_key, app, tenant_loader
 from parth.tenants.config import ModelConfig, TenantConfig
 
 
 class ImmediateProvider(LlmProvider):
     async def complete(self, messages, tools):
         return LlmResponse(content="Processed.")
+
+
+class QuotaOnceProvider(OpenRouterProvider):
+    def __init__(self):
+        super().__init__("old-key", "test-model")
+
+    async def complete(self, messages, tools):
+        if self.api_key == "old-key":
+            raise QuotaExceededError("OpenRouter quota or credits are exhausted.")
+        return LlmResponse(content="Processed after recovery.")
 
 
 def test_demo_resume_passes_guard_and_another_tenant_is_blocked(monkeypatch):
@@ -102,3 +114,72 @@ def test_websocket_rejects_an_unlisted_origin():
         with TestClient(app).websocket_connect("/ws", headers={"origin": origin}) as websocket:
             websocket.receive_json()
     assert error.value.code == 1008
+
+
+def test_unrestricted_mode_allows_any_cors_origin(monkeypatch):
+    monkeypatch.setattr("parth.main.settings.unrestricted_mode", True)
+    cors_app = FastAPI()
+    _configure_cors(cors_app)
+    origin = "https://dotnet-app.example.test"
+    response = TestClient(cors_app).options(
+        "/health",
+        headers={
+            "origin": origin,
+            "access-control-request-method": "GET",
+        },
+    )
+    assert response.headers["access-control-allow-origin"] == origin
+
+
+def test_unrestricted_mode_accepts_any_origin_and_recovers_key_in_active_task(monkeypatch):
+    monkeypatch.setattr("parth.main.settings.unrestricted_mode", True)
+    provider = QuotaOnceProvider()
+    monkeypatch.setattr(
+        "parth.main._make_router",
+        lambda tenant, api_key_override=None, tenant_id=None: RoleBasedRouter(
+            {"agent": provider},
+            {"agent": "test-model"},
+        ),
+    )
+    client = TestClient(app)
+    secret = "replacement-key-for-testing"
+
+    with client.websocket_connect("/ws", headers={"origin": "https://dotnet-app.example.test"}) as websocket:
+        websocket.send_json({
+            "type": "hello",
+            "tenant_id": "demo",
+            "user": {"name": "Widget test", "role": "tester"},
+            "app_id": "demo-hrms",
+        })
+        hello_ack = websocket.receive_json()
+        assert hello_ack["type"] == "hello_ack"
+        assert hello_ack["allowed_origins"] == ["*"]
+        assert websocket.receive_json()["type"] == "state"
+
+        websocket.send_json({
+            "type": "user_message",
+            "session_id": "quota-recovery-session",
+            "text": "continue the task",
+            "context": {},
+        })
+        while True:
+            event = websocket.receive_json()
+            if event["type"] == "openrouter_key_request":
+                assert secret not in repr(event)
+                websocket.send_json({
+                    "type": "openrouter_key",
+                    "request_id": event["request_id"],
+                    "api_key": secret,
+                })
+                break
+
+        received = []
+        while True:
+            event = websocket.receive_json()
+            received.append(event)
+            if event.get("type") == "assistant_text":
+                break
+
+    assert next(event for event in received if event["type"] == "assistant_text")["text"] == "Processed after recovery."
+    assert secret not in repr(received)
+    assert provider.api_key == secret

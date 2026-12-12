@@ -5,7 +5,7 @@ import time
 from parth.agent.loop import AgentLoop
 from parth.agent.session import AgentSession
 from parth.llm.base import Message
-from parth.llm.openrouter import OpenRouterProvider, ProviderError
+from parth.llm.openrouter import OpenRouterProvider, ProviderError, QuotaExceededError
 
 
 @pytest.fixture(autouse=True)
@@ -135,3 +135,53 @@ async def test_tool_calling_unsupported_error_is_returned_to_chat():
 
     error = next(event for event in events if event["type"] == "assistant_text")
     assert error["text"] == "This model does not support tool calling, choose another model"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status_code", "payload"),
+    [
+        (402, {"error": {"message": "Payment required"}}),
+        (403, {"error": {"message": "Your credits are exhausted"}}),
+        (429, {"error": {"message": "Quota exceeded"}}),
+    ],
+)
+async def test_quota_exhaustion_prompts_for_key_and_retries_pending_task(status_code, payload):
+    authorization_headers = []
+
+    async def respond(request):
+        authorization_headers.append(request.headers["Authorization"])
+        if request.headers["Authorization"] == "Bearer old-key":
+            return httpx.Response(status_code, json=payload)
+        return _success_response()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        provider = OpenRouterProvider("old-key", "test-model", client=client)
+        router = RoleBasedRouter({"agent": provider}, {"agent": "test-model"})
+        agent = AgentLoop(router)
+        events = []
+        requests = []
+
+        async def emit(event):
+            events.append(event)
+
+        async def request_key():
+            requests.append(True)
+            return "replacement-key"
+
+        await agent.run_task(
+            AgentSession("session-key-recovery", "tenant-a", "user-1", "demo-hrms"),
+            "continue",
+            {},
+            emit,
+            None,
+            None,
+            request_openrouter_key=request_key,
+        )
+
+    answer = next(event for event in events if event["type"] == "assistant_text")
+    assert answer["text"] == "ok"
+    assert requests == [True]
+    assert authorization_headers == ["Bearer old-key", "Bearer replacement-key"]
+    assert provider.api_key == "replacement-key"
+    assert "replacement-key" not in repr(events)

@@ -17,6 +17,10 @@ class ProviderError(RuntimeError):
     pass
 
 
+class QuotaExceededError(ProviderError):
+    pass
+
+
 @dataclass(frozen=True)
 class _Endpoint:
     base_url: str
@@ -107,6 +111,9 @@ class OpenRouterProvider(LlmProvider):
                 except httpx.HTTPError as exc:
                     raise ProviderError("AI provider request failed") from exc
 
+                if self._quota_exhausted(response):
+                    raise QuotaExceededError("OpenRouter quota or credits are exhausted.")
+
                 if response.status_code == 429 or response.status_code >= 500:
                     retry_after = self._retry_after_seconds(response) if response.status_code == 429 else 0.0
                     cooldown = max(self.cooldown_seconds, retry_after)
@@ -134,6 +141,22 @@ class OpenRouterProvider(LlmProvider):
         finally:
             if owns_client:
                 await client.aclose()
+
+    def update_api_key(self, api_key: str) -> None:
+        key = api_key.strip()
+        if not key:
+            raise ValueError("An OpenRouter API key is required.")
+        previous_base_url = self._primary.base_url.rstrip("/")
+        self.api_key = key
+        self._primary = _Endpoint(self._primary.base_url, self._primary.model, key)
+        self._fallbacks = [
+            _Endpoint(
+                endpoint.base_url,
+                endpoint.model,
+                key if endpoint.base_url.rstrip("/") == previous_base_url else endpoint.api_key,
+            )
+            for endpoint in self._fallbacks
+        ]
 
     def _payload(
         self, model: str, messages: list[Message], tools: list[dict[str, Any]]
@@ -192,6 +215,8 @@ class OpenRouterProvider(LlmProvider):
         error = data.get("error") if isinstance(data, dict) else None
         if isinstance(error, dict):
             message = error.get("message", "")
+        elif isinstance(error, str):
+            message = error
         elif isinstance(data, dict):
             message = data.get("message", "")
         else:
@@ -206,6 +231,30 @@ class OpenRouterProvider(LlmProvider):
             "can't use",
         )
         return "tool" in message and any(phrase in message for phrase in unsupported_phrases)
+
+    @staticmethod
+    def _quota_exhausted(response: httpx.Response) -> bool:
+        if response.status_code == 402:
+            return True
+        if response.status_code < 400 or response.status_code >= 500:
+            return False
+        try:
+            data = response.json()
+        except ValueError:
+            return False
+        error = data.get("error") if isinstance(data, dict) else None
+        if isinstance(error, dict):
+            message = error.get("message", "")
+        elif isinstance(error, str):
+            message = error
+        elif isinstance(data, dict):
+            message = data.get("message", "")
+        else:
+            message = ""
+        message = str(message).casefold()
+        return any(term in message for term in (
+            "quota", "credit", "insufficient balance", "payment required", "billing limit",
+        ))
 
     @staticmethod
     def _normalize(data: dict[str, Any]) -> LlmResponse:

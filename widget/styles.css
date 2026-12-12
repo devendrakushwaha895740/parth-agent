@@ -69,6 +69,12 @@
 .parth-confirm button { min-width: 62px; margin-right: 7px; padding: 6px 12px; border: 0; border-radius: 8px; color: #fff; background: var(--parth-primary); cursor: pointer; }
 .parth-confirm button:last-child { color: var(--parth-text); background: #e8ebf2; }
 .parth-confirm button:disabled { opacity: .6; cursor: default; }
+.parth-secret-prompt { align-self: flex-start; display: grid; gap: 8px; max-width: 100%; padding: 11px 12px; border: 1px solid var(--parth-border); border-radius: 12px; background: var(--parth-surface); font-size: 12px; }
+.parth-secret-prompt input { min-width: 0; padding: 8px; border: 1px solid var(--parth-border); border-radius: 8px; color: var(--parth-text); background: var(--parth-surface); font: inherit; }
+.parth-secret-actions { display: flex; justify-content: flex-end; gap: 7px; }
+.parth-secret-actions button { padding: 6px 12px; border: 0; border-radius: 8px; color: #fff; background: var(--parth-primary); cursor: pointer; }
+.parth-secret-actions button:last-child { color: var(--parth-text); background: #e8ebf2; }
+.parth-secret-actions button:disabled { opacity: .6; cursor: default; }
 .parth-compose { padding: 11px 12px 12px; border-top: 1px solid var(--parth-border); }
 .parth-compose textarea { width: 100%; min-height: 42px; max-height: 100px; resize: vertical; padding: 9px 10px; border: 1px solid var(--parth-border); border-radius: 10px; color: var(--parth-text); background: var(--parth-surface); font: inherit; font-size: 14px; }
 .parth-compose textarea:focus { border-color: #708bf4; outline: 2px solid rgba(112,139,244,.18); }

@@ -2,6 +2,10 @@ import { createSnapshot, resolveRef, isInsideParth } from "./snapshot.js";
 
 const ACTION_LIMIT_MS = 8000;
 
+function originAllowed(origin, allowedOrigins) {
+  return allowedOrigins.includes("*") || allowedOrigins.includes(origin);
+}
+
 function short(value, max = 120) {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 }
@@ -130,7 +134,7 @@ async function execute(name, args, ui = {}) {
       throw new Error("Element is disabled");
     }
     if (name === "click" && element?.tagName === "A" && element.href && Array.isArray(ui.allowedOrigins)) {
-      if (!ui.allowedOrigins.includes(new URL(element.href, location.href).origin)) {
+      if (!originAllowed(new URL(element.href, location.href).origin, ui.allowedOrigins)) {
         throw new Error("Link target origin is not allowed by the service");
       }
     }
@@ -186,7 +190,7 @@ async function execute(name, args, ui = {}) {
         if (args.url_or_back === "back") {
           if (Array.isArray(ui.allowedOrigins)) {
             const previous = document.referrer;
-            if (!previous || !ui.allowedOrigins.includes(new URL(previous).origin)) {
+            if (!previous || !originAllowed(new URL(previous).origin, ui.allowedOrigins)) {
               throw new Error("Cannot verify that the previous page origin is allowed");
             }
           }
@@ -196,7 +200,7 @@ async function execute(name, args, ui = {}) {
         } else {
           const target = new URL(String(args.url_or_back), location.href);
           if (!["http:", "https:"].includes(target.protocol)) throw new Error("Only http(s) navigation is allowed");
-          if (Array.isArray(ui.allowedOrigins) && !ui.allowedOrigins.includes(target.origin)) {
+          if (Array.isArray(ui.allowedOrigins) && !originAllowed(target.origin, ui.allowedOrigins)) {
             throw new Error("Navigation target origin is not allowed by the service");
           }
           sessionStorage.setItem("parth.expectedNav", String(Date.now()));
@@ -233,7 +237,7 @@ async function execute(name, args, ui = {}) {
 }
 
 export function runAction(name, args, ui) {
-  if (Array.isArray(ui?.allowedOrigins) && !ui.allowedOrigins.includes(location.origin)) {
+  if (Array.isArray(ui?.allowedOrigins) && !originAllowed(location.origin, ui.allowedOrigins)) {
     return Promise.resolve({
       result: actionError(name, args?.ref, resolveRef(args?.ref), "Current page origin is not allowed by the service"),
       is_error: true

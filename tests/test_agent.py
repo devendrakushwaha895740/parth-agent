@@ -51,6 +51,17 @@ def test_domain_policy_allows_only_configured_localhost_https_origin():
             policy.check(url)
 
 
+@pytest.mark.parametrize("allowed_domains", [None, []])
+def test_empty_domain_policy_allows_any_http_origin(allowed_domains):
+    policy = DomainPolicy(allowed_domains)
+    policy.check("https://portal.example.test/dashboard")
+    policy.check("http://localhost:5000/")
+    with pytest.raises(ActionDenied):
+        policy.check("javascript:alert(1)")
+    with pytest.raises(ActionDenied):
+        policy.check("https://portal.example.test:invalid/")
+
+
 @pytest.mark.asyncio
 async def test_simple_answer():
     provider = ScriptedProvider([LlmResponse(content="Done.")])

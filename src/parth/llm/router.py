@@ -2,6 +2,7 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 from parth.llm.base import LlmProvider, LlmResponse, Message
+from parth.llm.openrouter import OpenRouterProvider
 
 
 class LlmRouter(ABC):
@@ -11,6 +12,9 @@ class LlmRouter(ABC):
 
     @abstractmethod
     def model_id(self, role: str) -> str:
+        raise NotImplementedError
+
+    def update_api_key(self, role: str, api_key: str) -> None:
         raise NotImplementedError
 
 
@@ -26,3 +30,9 @@ class RoleBasedRouter(LlmRouter):
 
     def model_id(self, role: str) -> str:
         return self.models.get(role, "")
+
+    def update_api_key(self, role: str, api_key: str) -> None:
+        provider = self.providers.get(role)
+        if not isinstance(provider, OpenRouterProvider):
+            raise ValueError("The active model does not support OpenRouter key recovery.")
+        provider.update_api_key(api_key)

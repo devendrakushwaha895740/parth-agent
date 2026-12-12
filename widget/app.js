@@ -252,6 +252,45 @@ export function createParth(config) {
     };
   }
 
+  function askSecret(question, callback) {
+    open();
+    const card = document.createElement("form");
+    card.className = "parth-secret-prompt";
+    const label = document.createElement("label");
+    label.textContent = question;
+    const input = document.createElement("input");
+    input.type = "password";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.maxLength = 4096;
+    input.setAttribute("aria-label", "OpenRouter API key");
+    const actions = document.createElement("div");
+    actions.className = "parth-secret-actions";
+    const submit = document.createElement("button");
+    submit.type = "submit";
+    submit.textContent = "Retry";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "Cancel";
+    const finish = value => {
+      submit.disabled = cancel.disabled = true;
+      input.value = "";
+      card.remove();
+      callback(value);
+    };
+    card.addEventListener("submit", event => {
+      event.preventDefault();
+      const key = input.value.trim();
+      if (key) finish(key);
+    });
+    cancel.addEventListener("click", () => finish(""));
+    actions.append(submit, cancel);
+    card.append(label, input, actions);
+    elements.messages.append(card);
+    scrollMessages();
+    input.focus();
+  }
+
   function onVoiceText(text) {
     if (!text) return;
     if (askReply) {
@@ -325,6 +364,7 @@ export function createParth(config) {
     addStep,
     confirm,
     askUser,
+    askSecret,
     fastMode: elements.fastMode,
     highlight: target => {
       elements.overlay.classList.add("is-visible");

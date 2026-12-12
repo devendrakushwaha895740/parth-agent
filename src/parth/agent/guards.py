@@ -27,6 +27,7 @@ class IdempotencyGuard:
 
 class DomainPolicy:
     def __init__(self, allowed_domains: list[str] | None = None):
+        self.unrestricted = not allowed_domains
         self.allowed_domains = []
         self.allowed_origins = []
         for rule in allowed_domains or []:
@@ -50,13 +51,15 @@ class DomainPolicy:
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise ActionDenied("Only absolute http(s) URLs are allowed.")
-        host = parsed.hostname.lower()
-        if any(host == domain or host.endswith("." + domain) for domain in self.allowed_domains):
-            return
         try:
             port = parsed.port or (443 if parsed.scheme == "https" else 80)
         except ValueError as exc:
             raise ActionDenied("The URL has an invalid port.") from exc
+        if self.unrestricted:
+            return
+        host = parsed.hostname.lower()
+        if any(host == domain or host.endswith("." + domain) for domain in self.allowed_domains):
+            return
         if (parsed.scheme.lower(), host, port) not in self.allowed_origins:
             raise ActionDenied("This domain is not allowed by the app manifest.")
 
