@@ -64,7 +64,7 @@ The self-contained vanilla-JS widget is served from `/widget/`. Portal owners ca
 
 The widget derives a display name/role from common page labels when the `data-user-*` attributes are empty, and otherwise uses `unknown/unverified`. It discovers controls using temporary in-memory refs, not portal attributes, and isolates its UI in a Shadow DOM. An optional `window.ParthConfig` object can provide `serviceUrl`, `websocketUrl`, `tenant`, `app`, `locale`, or a signed `token`.
 
-Set `ALLOWED_ORIGINS` in `.env` to a comma-separated list of exact portal origins, for example `ALLOWED_ORIGINS=http://localhost:5037`. The same allowlist is used for CORS, WebSocket Origin validation, and browser-action origin checks. Add the origin that serves the portal page; the widget service origin need not be the portal origin.
+Set `ALLOWED_ORIGINS` in `.env` to a comma-separated list of exact portal origins, for example `ALLOWED_ORIGINS=http://localhost:5037,https://localhost:7177`. The same allowlist is used for CORS, WebSocket Origin validation, and browser-action origin checks. Add the origin that serves the portal page; the widget service origin need not be the portal origin. The demo manifest permits page navigation to `https://localhost:7177` specifically.
 
 Open `http://localhost:8000/widget/test/index.html` for a mixed-form demo and in-page snapshot/action self-check. Widget assets are static ES modules with no bundler or CDN dependencies.
 

@@ -2,7 +2,9 @@ from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from pathlib import Path
 
+BASE_DIR = Path(__file__).resolve().parents[2]
 class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_api_key: str = ""
@@ -18,15 +20,15 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     host: str = "127.0.0.1"
     port: int = 8000
-    allowed_origins: str = "http://localhost:5037"
+    allowed_origins: str = "http://localhost:5037,https://localhost:7177"
     require_verified_identity: bool = False
     identity_jwt_secret: str = ""
     openrouter_fallback_model: str = ""
     request_timeout_seconds: float = 30.0
     slow_llm_notice_seconds: float = 8.0
     database_path: str = "parth-agent.db"
-
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    
+    model_config = SettingsConfigDict(env_file=BASE_DIR / ".env", env_file_encoding="utf-8", extra="ignore")
 
     @property
     def allowed_origin_list(self) -> list[str]:

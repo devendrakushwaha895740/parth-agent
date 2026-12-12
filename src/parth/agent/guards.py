@@ -27,17 +27,37 @@ class IdempotencyGuard:
 
 class DomainPolicy:
     def __init__(self, allowed_domains: list[str] | None = None):
-        self.allowed_domains = [
-            domain.lower()[2:] if domain.startswith("*.") else domain.lower()
-            for domain in (allowed_domains or [])
-        ]
+        self.allowed_domains = []
+        self.allowed_origins = []
+        for rule in allowed_domains or []:
+            if "://" in rule:
+                parsed = urlparse(rule)
+                if (
+                    parsed.scheme not in ("http", "https")
+                    or not parsed.hostname
+                    or parsed.path not in ("", "/")
+                    or parsed.query
+                    or parsed.fragment
+                ):
+                    raise ValueError(f"Invalid origin in app manifest: {rule}")
+                port = parsed.port or (443 if parsed.scheme == "https" else 80)
+                self.allowed_origins.append((parsed.scheme.lower(), parsed.hostname.lower(), port))
+            else:
+                domain = rule.lower()
+                self.allowed_domains.append(domain[2:] if domain.startswith("*.") else domain)
 
     def check(self, url: str) -> None:
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise ActionDenied("Only absolute http(s) URLs are allowed.")
         host = parsed.hostname.lower()
-        if not any(host == domain or host.endswith("." + domain) for domain in self.allowed_domains):
+        if any(host == domain or host.endswith("." + domain) for domain in self.allowed_domains):
+            return
+        try:
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        except ValueError as exc:
+            raise ActionDenied("The URL has an invalid port.") from exc
+        if (parsed.scheme.lower(), host, port) not in self.allowed_origins:
             raise ActionDenied("This domain is not allowed by the app manifest.")
 
 

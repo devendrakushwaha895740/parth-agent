@@ -75,8 +75,15 @@ def test_widget_self_check_page_is_served():
 
 
 def test_hello_ack_includes_the_allowed_portal_origins():
-    origin = get_settings().allowed_origin_list[0]
-    with TestClient(app).websocket_connect("/ws", headers={"origin": origin}) as websocket:
+    origin = "https://localhost:7177"
+    assert origin in get_settings().allowed_origin_list
+    client = TestClient(app)
+    cors_response = client.options(
+        "/health",
+        headers={"origin": origin, "access-control-request-method": "GET"},
+    )
+    assert cors_response.headers["access-control-allow-origin"] == origin
+    with client.websocket_connect("/ws", headers={"origin": origin}) as websocket:
         websocket.send_json({
             "type": "hello",
             "tenant_id": "demo",

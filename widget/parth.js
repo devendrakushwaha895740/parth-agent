@@ -35,7 +35,7 @@
     scriptOrigin,
     widgetBase: new URL(".", scriptUrl).href.replace(/\/$/, "")
   };
-  import("./app.js").then(({ createParth }) => {
+ import(`${config.widgetBase}/app.js`).then(({ createParth }) => {
     if (window.__parthBoot !== bootToken) return;
     createParth(config);
   }).catch(error => {

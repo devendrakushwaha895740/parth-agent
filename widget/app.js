@@ -1,7 +1,9 @@
-import { ParthSocket } from "./ws-client.js";
-import { createVoice } from "./voice.js";
-import { createSnapshot } from "./snapshot.js";
-
+const moduleBase = new URL(".", import.meta.url);
+const [{ ParthSocket }, { createVoice }, { createSnapshot }] = await Promise.all([
+  import(new URL("./ws-client.js", moduleBase).href),
+  import(new URL("./voice.js", moduleBase).href),
+  import(new URL("./snapshot.js", moduleBase).href)
+]);
 const HISTORY_KEY = "parth.chat.history";
 const PANEL_KEY = "parth.panel.open";
 const FAST_KEY = "parth.fastMode";

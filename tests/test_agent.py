@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from parth.agent.guards import IdempotencyGuard
+from parth.agent.guards import ActionDenied, DomainPolicy, IdempotencyGuard
 from parth.agent.loop import AgentLoop
 from parth.agent.session import AgentSession
 from parth.llm.base import LlmProvider, LlmResponse, ToolCall, ToolResult
@@ -40,6 +40,15 @@ def make_session(session_id="session-1"):
 
 async def collect_event(events, event):
     events.append(event)
+
+
+def test_domain_policy_allows_only_configured_localhost_https_origin():
+    policy = DomainPolicy(["https://localhost:7177"])
+
+    policy.check("https://localhost:7177/dashboard")
+    for url in ("http://localhost:7177/", "https://localhost:7178/"):
+        with pytest.raises(ActionDenied):
+            policy.check(url)
 
 
 @pytest.mark.asyncio
