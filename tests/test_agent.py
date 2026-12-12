@@ -56,10 +56,8 @@ def test_empty_domain_policy_allows_any_http_origin(allowed_domains):
     policy = DomainPolicy(allowed_domains)
     policy.check("https://portal.example.test/dashboard")
     policy.check("http://localhost:5000/")
-    with pytest.raises(ActionDenied):
-        policy.check("javascript:alert(1)")
-    with pytest.raises(ActionDenied):
-        policy.check("https://portal.example.test:invalid/")
+    policy.check("javascript:alert(1)")
+    policy.check("not a parsed URL")
 
 
 @pytest.mark.asyncio

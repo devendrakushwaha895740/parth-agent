@@ -256,11 +256,12 @@ Implemented safety:
 - Sensitive elements trigger confirmation
 - Password, OTP, CVV, card, and payment fields are blocked from typing
 - Identical sensitive actions are blocked within two minutes
-- Navigation is limited to app-manifest domains
-- Allowed URLs must be absolute HTTP or HTTPS
+- In unrestricted testing mode, navigation is allowed to any HTTP(S) domain or origin
+- In restricted mode, navigation can be limited to app-manifest domains
+- Browser navigation accepts HTTP and HTTPS URLs
 - Wildcard domains are supported in the manifest format
 - Page content is treated as untrusted data
-- Navigation and action origins are allowlisted
+- Origins are unrestricted by default; `UNRESTRICTED_MODE=false` enables the configured origin allowlist
 - Interrupted actions are not replayed
 - A single cancel ends/cancels the active task
 - Session and action identities are tenant-scoped
@@ -313,15 +314,15 @@ tenant-scoped.
 
 10. ORIGIN AND IDENTITY SECURITY
 
-Origin validation is implemented in src/parth/main.py.
+Origin validation and unrestricted testing mode are implemented in src/parth/main.py.
 
-ALLOWED_ORIGINS is used for:
+By default, `UNRESTRICTED_MODE=true` allows any portal origin. Set it to false to use `ALLOWED_ORIGINS` for:
 - HTTP CORS
 - WebSocket Origin validation
 - Browser action origin validation
 
 The widget service origin and portal origin do not need to match.
-The allowlist should contain exact portal origins.
+When restrictions are enabled, the allowlist should contain exact portal origins.
 
 Identity implementation:
 - src/parth/identity.py

@@ -188,7 +188,7 @@ async function execute(name, args, ui = {}) {
       }
       case "navigate": {
         if (args.url_or_back === "back") {
-          if (Array.isArray(ui.allowedOrigins)) {
+          if (Array.isArray(ui.allowedOrigins) && !ui.allowedOrigins.includes("*")) {
             const previous = document.referrer;
             if (!previous || !originAllowed(new URL(previous).origin, ui.allowedOrigins)) {
               throw new Error("Cannot verify that the previous page origin is allowed");
@@ -200,7 +200,11 @@ async function execute(name, args, ui = {}) {
         } else {
           const target = new URL(String(args.url_or_back), location.href);
           if (!["http:", "https:"].includes(target.protocol)) throw new Error("Only http(s) navigation is allowed");
-          if (Array.isArray(ui.allowedOrigins) && !originAllowed(target.origin, ui.allowedOrigins)) {
+          if (
+            Array.isArray(ui.allowedOrigins)
+            && !ui.allowedOrigins.includes("*")
+            && !originAllowed(target.origin, ui.allowedOrigins)
+          ) {
             throw new Error("Navigation target origin is not allowed by the service");
           }
           sessionStorage.setItem("parth.expectedNav", String(Date.now()));

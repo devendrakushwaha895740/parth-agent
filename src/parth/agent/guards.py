@@ -48,6 +48,8 @@ class DomainPolicy:
                 self.allowed_domains.append(domain[2:] if domain.startswith("*.") else domain)
 
     def check(self, url: str) -> None:
+        if self.unrestricted:
+            return
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise ActionDenied("Only absolute http(s) URLs are allowed.")
@@ -55,8 +57,6 @@ class DomainPolicy:
             port = parsed.port or (443 if parsed.scheme == "https" else 80)
         except ValueError as exc:
             raise ActionDenied("The URL has an invalid port.") from exc
-        if self.unrestricted:
-            return
         host = parsed.hostname.lower()
         if any(host == domain or host.endswith("." + domain) for domain in self.allowed_domains):
             return

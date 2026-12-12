@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8000
     allowed_origins: str = "http://localhost:5037,https://localhost:7177"
-    unrestricted_mode: bool = False
+    unrestricted_mode: bool = True
     require_verified_identity: bool = False
     identity_jwt_secret: str = ""
     openrouter_fallback_model: str = ""

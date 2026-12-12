@@ -77,7 +77,7 @@ def test_demo_resume_passes_guard_and_another_tenant_is_blocked(monkeypatch):
 def test_widget_static_entry_is_served():
     response = TestClient(app).get("/widget/parth.js")
     assert response.status_code == 200
-    assert "import(\"./app.js\")" in response.text
+    assert "import(`${config.widgetBase}/app.js`)" in response.text
 
 
 def test_widget_self_check_page_is_served():
@@ -105,10 +105,11 @@ def test_hello_ack_includes_the_allowed_portal_origins():
         })
         response = websocket.receive_json()
     assert response["type"] == "hello_ack"
-    assert origin in response["allowed_origins"]
+    assert origin in response["allowed_origins"] or "*" in response["allowed_origins"]
 
 
-def test_websocket_rejects_an_unlisted_origin():
+def test_websocket_rejects_an_unlisted_origin_when_restricted(monkeypatch):
+    monkeypatch.setattr("parth.main.settings.unrestricted_mode", False)
     origin = f"http://untrusted-{uuid.uuid4().hex}.invalid"
     with pytest.raises(WebSocketDisconnect) as error:
         with TestClient(app).websocket_connect("/ws", headers={"origin": origin}) as websocket:
